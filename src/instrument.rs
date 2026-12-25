@@ -39,7 +39,7 @@ pub enum Market {
 ///
 /// 不设长度上限；`code` 是 interned 字符串（`Ustr`，8 字节、`Copy`、比较是
 /// 指针相等、哈希用预计算值），同一代码全局只存一份。
-#[derive(Debug, Clone, Copy, Eq, PartialEq, Ord, PartialOrd, Hash)]
+#[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct StockCode {
     /// canonical 代码（ASCII，字母大写，interned）。
     code: Ustr,
@@ -123,6 +123,12 @@ impl fmt::Display for StockCode {
             Market::HKEX => "HK",
         };
         write!(f, "{}.{}", self.code.as_str(), tag)
+    }
+}
+
+impl fmt::Debug for StockCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
     }
 }
 
