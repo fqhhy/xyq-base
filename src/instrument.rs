@@ -4,8 +4,10 @@
 //! 行情推送。设计见 `docs/design/03-market_data_model.md` 3.4 / 5。
 
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::fmt;
 use std::str::FromStr;
+use ustr::Ustr;
 
 /// 交易所，标点所在交易所：上海证券交易所、深圳证券交易所、北京证券交易所、香港证券交易所
 ///
@@ -35,12 +37,12 @@ pub enum Market {
 /// 失败返回错误、不兜底。各数据源的**源特有前缀**（THS `USHA`/`USZA` 等）在各自包内
 /// 剥掉后调本入口；base 不解析源前缀。
 ///
-/// 不设长度上限；若将来需要 `Copy`/指针比较，可把 `code` 换成 interned 字符串
-/// （如 `Ustr`），对外 API 不变。
-#[derive(Debug, Clone, Eq, PartialEq, Ord, PartialOrd, Hash)]
+/// 不设长度上限；`code` 是 interned 字符串（`Ustr`，8 字节、`Copy`、比较是
+/// 指针相等、哈希用预计算值），同一代码全局只存一份。
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct StockCode {
-    /// canonical 代码（ASCII，字母大写）。
-    code: String,
+    /// canonical 代码（ASCII，字母大写，interned）。
+    code: Ustr,
     /// 所属交易所。
     market: Market,
 }
@@ -61,32 +63,34 @@ impl StockCode {
         if let Some(b) = code.bytes().find(|b| !(b.is_ascii_alphanumeric() || *b == b'.' || *b == b'-')) {
             return Err(format!("invalid char in stock code: {b:?}"));
         }
-        let mut s = code.to_ascii_uppercase();
-        if s.bytes().all(|b| b.is_ascii_digit()) {
-            let width = match market {
-                Market::HKEX => 5,
-                _ => 6,
-            };
-            if s.len() > width {
-                return Err(format!("stock code too long: {} > {width}", s.len()));
+        let code = if code.bytes().any(|b| b.is_ascii_lowercase()) { Cow::Owned(code.to_ascii_uppercase()) } else { Cow::Borrowed(code) };
+        if code.bytes().all(|b| b.is_ascii_digit()) {
+            let width = match market { Market::HKEX => 5, _ => 6 };
+            if code.len() > width {
+                return Err(format!("stock code too long: {} > {width}", code.len()));
             }
-            if s.len() < width {
-                s = format!("{}{}", "0".repeat(width - s.len()), s);
+            if code.len() < width {
+                let padded = format!("{}{}", "0".repeat(width - code.len()), code);
+                return Ok(Self { code: Ustr::from(&padded), market });
             }
         }
-        Ok(Self { code: s, market })
+        Ok(Self { code: Ustr::from(code.as_ref()), market })
     }
 
     /// 解析 `{code}.{TAG}`（按**最后一个** `.` 切分，支持 `BRK.B.NYSE` 这类代码）。
     pub fn parse(s: &str) -> Result<Self, String> {
         let s = s.trim();
         let (code, tag) = s.rsplit_once('.').ok_or_else(|| "missing market suffix".to_string())?;
-        let market = match tag.to_ascii_uppercase().as_str() {
-            "SZ" => Market::SZSE,
-            "SH" => Market::SSE,
-            "BJ" => Market::BJSE,
-            "HK" => Market::HKEX,
-            _ => return Err(format!("unknown market tag: {tag}")),
+        let market = if tag.eq_ignore_ascii_case("SZ") {
+            Market::SZSE
+        } else if tag.eq_ignore_ascii_case("SH") {
+            Market::SSE
+        } else if tag.eq_ignore_ascii_case("BJ") {
+            Market::BJSE
+        } else if tag.eq_ignore_ascii_case("HK") {
+            Market::HKEX
+        } else {
+            return Err(format!("unknown market tag: {tag}"));
         };
         Self::new(code, market)
     }
@@ -98,7 +102,7 @@ impl StockCode {
 
     /// canonical 代码。
     pub fn code(&self) -> &str {
-        &self.code
+        self.code.as_str()
     }
 }
 
@@ -118,7 +122,7 @@ impl fmt::Display for StockCode {
             Market::BJSE => "BJ",
             Market::HKEX => "HK",
         };
-        write!(f, "{}.{}", self.code, tag)
+        write!(f, "{}.{}", self.code.as_str(), tag)
     }
 }
 

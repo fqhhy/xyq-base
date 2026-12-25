@@ -199,7 +199,7 @@ pub struct Transaction {
 /// 委托
 #[derive(Debug, Clone)]
 pub struct Order {
-    /// 市场
+    /// 交易通道（如沪深股通/深股通/港股通等）；与 StockCode.market（标的所属交易所）不同
     pub market_type: char,
     /// 股票代码
     pub code: StockCode,
